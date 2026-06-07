@@ -37,6 +37,31 @@ class EarlyWarningLogicTests(TestCase):
         )
         self.assertEqual(record.risk_status, 'MEDIUM')
 
+    def test_dynamic_policy_risk_calculation(self):
+        """Tests that changing global SystemPolicy thresholds dynamically changes risk calculation."""
+        from .models import SystemPolicy
+        policy = SystemPolicy.objects.create(
+            high_absences_threshold=10,
+            medium_absences_threshold=5,
+            medium_grade_trend_threshold=-3.0
+        )
+        
+        # Test student with 8 absences (with default settings this would be HIGH, but now it should be MEDIUM)
+        record = CaseRecord.objects.create(
+            student=self.student,
+            absences_count=8,
+            grade_trend=-1.0
+        )
+        self.assertEqual(record.risk_status, 'MEDIUM')
+        
+        # Update policy to: High risk if absences > 7
+        policy.high_absences_threshold = 7
+        policy.save()
+        
+        # Force re-save to trigger calculation
+        record.save()
+        self.assertEqual(record.risk_status, 'HIGH')
+
 
 class EarlyWarningAPITests(APITestCase):
     """

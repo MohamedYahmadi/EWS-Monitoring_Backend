@@ -1,6 +1,15 @@
 # early_warning/serializers.py
 from rest_framework import serializers
-from .models import Student, CaseRecord, InterventionPlan
+from .models import Student, CaseRecord, InterventionPlan, SystemPolicy
+
+
+class SystemPolicySerializer(serializers.ModelSerializer):
+    """
+    Translates System Policy thresholds to/from JSON.
+    """
+    class Meta:
+        model = SystemPolicy
+        fields = ['id', 'high_absences_threshold', 'medium_absences_threshold', 'medium_grade_trend_threshold']
 
 
 class StudentSerializer(serializers.ModelSerializer):

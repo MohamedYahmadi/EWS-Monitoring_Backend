@@ -4,8 +4,8 @@ from rest_framework import viewsets, status
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import AllowAny  # We will enforce explicit mock headers for simulation
-from .models import Student, CaseRecord, InterventionPlan
-from .serializers import StudentSerializer, CaseRecordSerializer, InterventionPlanSerializer
+from .models import Student, CaseRecord, InterventionPlan, SystemPolicy
+from .serializers import StudentSerializer, CaseRecordSerializer, InterventionPlanSerializer, SystemPolicySerializer
 
 # Track D (Observability): Set up our system logger
 logger = logging.getLogger(__name__)
@@ -45,6 +45,82 @@ class InterventionPlanViewSet(viewsets.ModelViewSet):
         # Happy Path for Supervisor or Admin
         logger.info(f"SUCCESS: Intervention Plan created successfully by {user_role}.")
         return super().create(request, *args, **kwargs)
+
+
+class SystemPolicyViewSet(viewsets.ModelViewSet):
+    queryset = SystemPolicy.objects.all()
+    serializer_class = SystemPolicySerializer
+
+    def get_queryset(self):
+        # Always return or create a single default policy row
+        if not SystemPolicy.objects.exists():
+            SystemPolicy.objects.create(
+                high_absences_threshold=5,
+                medium_absences_threshold=3,
+                medium_grade_trend_threshold=-2.0
+            )
+        return SystemPolicy.objects.all()
+
+    def _recalculate_all_case_records(self):
+        """
+        Loops through all CaseRecord objects in the database and invokes .save() on them.
+        This forces them to immediately recalculate their risk status using the new settings.
+        """
+        records = CaseRecord.objects.all()
+        logger.info(f"SYSTEM SYNC: Cascading updates to recalculate risk status for {records.count()} CaseRecord(s)...")
+        for record in records:
+            record.save()  # Triggers model pre_save/post_save internal logic
+
+    def update(self, request, *args, **kwargs):
+        user_role = request.headers.get('X-User-Role', 'OPERATOR')
+        if user_role != 'ADMIN':
+            logger.warning(
+                f"SECURITY ALERT: Unauthorized policy update blocked. User with role '{user_role}' attempted to update system policy.")
+            return Response(
+                {"error": "Access Denied: Only users with 'ADMIN' privileges can configure system risk thresholds."},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        # Execute standard update logic
+        response = super().update(request, *args, **kwargs)
+
+        # Post-update: Trigger synchronous cascading recalculation
+        logger.info(f"POLICY CHANGE SUCCESS: System policy thresholds updated by {user_role}. Payload: {request.data}")
+        self._recalculate_all_case_records()
+
+        return response
+
+    def create(self, request, *args, **kwargs):
+        user_role = request.headers.get('X-User-Role', 'OPERATOR')
+        if user_role != 'ADMIN':
+            logger.warning(
+                f"SECURITY ALERT: Unauthorized policy creation blocked. User with role '{user_role}' attempted to create system policy.")
+            return Response(
+                {"error": "Access Denied: Only users with 'ADMIN' privileges can configure system risk thresholds."},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        # If policy already exists, update it instead of creating another row
+        policy = SystemPolicy.objects.first()
+        if policy:
+            serializer = self.get_serializer(policy, data=request.data, partial=True)
+            serializer.is_valid(raise_exception=True)
+            self.perform_update(serializer)
+            logger.info(
+                f"POLICY CHANGE SUCCESS: System policy thresholds updated by {user_role}. Payload: {request.data}")
+
+            # Post-update hook
+            self._recalculate_all_case_records()
+            return Response(serializer.data)
+
+        # Fresh creation fallback path if no policy row existed at all
+        response = super().create(request, *args, **kwargs)
+        logger.info(
+            f"POLICY CREATE SUCCESS: System policy thresholds configured by {user_role}. Payload: {request.data}")
+
+        # Post-creation hook
+        self._recalculate_all_case_records()
+        return response
 
 
 class DataIntakeUploadView(APIView):

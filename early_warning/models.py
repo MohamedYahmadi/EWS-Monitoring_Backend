@@ -15,6 +15,19 @@ class Student(models.Model):
         return f"{self.student_id} - {self.full_name}"
 
 
+class SystemPolicy(models.Model):
+    """
+    The Governance & Configuration Layer.
+    Allows Admins to dynamically adjust the risk-threshold rules.
+    """
+    high_absences_threshold = models.IntegerField(default=5)
+    medium_absences_threshold = models.IntegerField(default=3)
+    medium_grade_trend_threshold = models.FloatField(default=-2.0)
+
+    def __str__(self):
+        return f"Policy: High Abs > {self.high_absences_threshold}, Med Abs >= {self.medium_absences_threshold}, Med Grade <= {self.medium_grade_trend_threshold}"
+
+
 class CaseRecord(models.Model):
     """
     The Data Intake Layer. 
@@ -35,12 +48,21 @@ class CaseRecord(models.Model):
     def save(self, *args, **kwargs):
         """
         Automated Risk Calculation Logic:
-        If a student misses more than 5 days, they are automatically flagged as HIGH risk.
-        If they miss between 3 and 5 days or grades drop by more than 2 points, they are MEDIUM risk.
+        Reads threshold settings dynamically from SystemPolicy table (using first row),
+        or falls back to default values if not populated.
         """
-        if self.absences_count > 5:
+        try:
+            policy = SystemPolicy.objects.first()
+        except Exception:
+            policy = None
+
+        high_abs = policy.high_absences_threshold if policy else 5
+        med_abs = policy.medium_absences_threshold if policy else 3
+        med_grade = policy.medium_grade_trend_threshold if policy else -2.0
+
+        if self.absences_count > high_abs:
             self.risk_status = 'HIGH'
-        elif self.absences_count >= 3 or self.grade_trend <= -2.0:
+        elif self.absences_count >= med_abs or self.grade_trend <= med_grade:
             self.risk_status = 'MEDIUM'
         else:
             self.risk_status = 'LOW'
